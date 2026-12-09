@@ -2210,7 +2210,8 @@
         try { d = f.contentDocument; } catch (e) { return false; }
         if (!d || !d.body || d.readyState === 'loading') return false;
         try { if (/^about:/.test(d.location.href)) return false; } catch (e) { return false; }
-        if (DL_CHALLENGE_RE.test(d.title || '') || d.querySelector('#challenge-form, #cf-challenge-running, script[src*="challenge-platform"]')) return false;
+        // 只看標題與正文：Cloudflare 在通過後的正常頁面上也會注入 /cdn-cgi/challenge-platform/ 腳本，不能拿來判斷
+        if (/Just a moment|Attention Required|請稍候/i.test(d.title || '')) return false;
         var r = dlEnv.rule();
         try { return getAll(r.pager.pageE, d, d).length > 0; } catch (e) { return false; }
     }
