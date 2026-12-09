@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MyAutoPager
-// @version      1.5.0
+// @version      1.5.1
 // @updateURL    https://raw.githubusercontent.com/bradyclh/MyAutoPager/main/MyAutoPager.user.js
 // @downloadURL  https://raw.githubusercontent.com/bradyclh/MyAutoPager/main/MyAutoPager.user.js
 // @author       clh (based on AutoPager by X.I.U)
@@ -3284,7 +3284,7 @@
 
     // ---- 網路 ----
     // 站方的人機驗證頁（Cloudflare 等）。只在「HTTP 錯誤」或「找不到正文」時才拿來判斷，
-    // 正常章節頁裡就算有 captcha 字樣也不會誤判。碰到就停，請使用者自己在分頁裡完成驗證
+    // 正常章節頁裡就算有 captcha 字樣也不會誤判。碰到時交給 dlPassChallenge：讓瀏覽器自己跑一次驗證
     var DL_CHALLENGE_RE = /cf-chl|challenge-platform|cf_chl_opt|Just a moment|Attention Required|請稍候|verify you are human|captcha|turnstile/i;
     function dlChallengeError() {
         var e = new Error('站方要求人機驗證');
@@ -3298,6 +3298,63 @@
         var ra = parseInt(retryAfter, 10);
         if (ra > 0) e.retryAfter = Math.min(ra, 600) * 1000;
         return e;
+    }
+
+    // ---- 人機驗證 ----
+    // 不破解驗證：在同源 iframe 裡正常載入那一頁，讓 Cloudflare 的瀏覽器檢查在這個瀏覽器裡跑完
+    // （等同使用者手動重新整理），通過後站方會發新的 clearance cookie，下載原地接著抓。
+    // 先藏起來等 DL_CHL_AUTO_MS（非互動檢查多半幾秒內自己過）；沒過就把 iframe 浮到畫面上、發通知，
+    // 請使用者點一下勾選框，通過後自動繼續；DL_CHL_WAIT_MS 內都沒過才停下來保存。
+    // sandbox 不給 allow-popups／allow-top-navigation：框內廣告開不了新分頁、也換不掉這一頁。
+    // 框的 name 是 Autopage_iframe，框內的腳本實例看到就自我退出（見腳本開頭）
+    var DL_CHL_AUTO_MS = 30000, DL_CHL_WAIT_MS = 15 * 60000, DL_CHL_MAX = 30;
+    function dlChallengeFrameOk(f) {
+        var d;
+        try { d = f.contentDocument; } catch (e) { return false; }
+        if (!d || !d.body || d.readyState === 'loading') return false;
+        try { if (/^about:/.test(d.location.href)) return false; } catch (e) { return false; }
+        // 只看標題與正文：Cloudflare 在通過後的正常頁面上也會注入 /cdn-cgi/challenge-platform/ 腳本，不能拿來判斷
+        if (/Just a moment|Attention Required|請稍候/i.test(d.title || '')) return false;
+        var r = dlEnv.rule();
+        try { return getAll(r.pager.pageE, d, d).length > 0; } catch (e) { return false; }
+    }
+    async function dlPassChallenge(job, url) {
+        var box = document.createElement('div');
+        box.id = 'Autopage_chl';
+        var hidden = 'all:initial;position:fixed!important;left:-10000px;top:0;width:420px;height:560px;opacity:0;pointer-events:none;z-index:-1';
+        box.style.cssText = hidden;
+        var bar = document.createElement('div');
+        bar.style.cssText = 'all:initial;display:block;padding:8px 12px;background:#c46a1b;color:#fff;font:14px/1.5 system-ui,-apple-system,sans-serif';
+        bar.textContent = '站方要求人機驗證：請在下方完成（通常點一下勾選框），通過後會自動繼續下載';
+        var f = document.createElement('iframe');
+        f.name = 'Autopage_iframe';
+        f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+        // 有些站規則注入了 iframe{display:none!important}（廣告清除），行內 !important 才蓋得過
+        f.style.cssText = 'all:initial;display:block!important;visibility:visible!important;width:100%;height:calc(100% - 40px);border:0;background:#fff';
+        box.appendChild(bar);
+        box.appendChild(f);
+        document.documentElement.appendChild(box);
+        f.src = url;
+        var t0 = Date.now(), shown = false, ok = false;
+        try {
+            while (!job.stop) {
+                await dlSleep(1500);
+                if (dlChallengeFrameOk(f)) { ok = true; break; }
+                var spent = Date.now() - t0;
+                if (spent > DL_CHL_WAIT_MS) break;
+                if (!shown && spent > DL_CHL_AUTO_MS) {
+                    shown = true;
+                    box.style.cssText = 'all:initial;position:fixed!important;left:50%;top:50%;transform:translate(-50%,-50%);' +
+                        'width:min(420px,calc(100vw - 32px));height:min(560px,calc(100vh - 32px));z-index:2147483001!important;' +
+                        'background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.5)';
+                    dlStatus('站方要求人機驗證：請在畫面中間的框裡完成，通過後自動繼續（已存 ' + job.chapters + ' 章）');
+                    dlEnv.notice('下載需要你點一下人機驗證，通過後會自動繼續');
+                }
+            }
+        } finally {
+            box.remove();
+        }
+        return ok;
     }
 
     function dlFetchHtml(url) {
@@ -3354,7 +3411,7 @@
         for (var i = 0; ; i++) {
             try { return await fn(); }
             catch (e) {
-                // 人機驗證重試也沒用，只會讓站方更確定這是機器人
+                // 人機驗證直接重試沒用，只會讓站方更確定這是機器人：交給下載迴圈的 dlPassChallenge
                 if (e.challenge || i >= DL_RETRY_WAIT.length || (dlJob && dlJob.stop)) throw e;
                 if (e.status >= 400 && e.status < 500 && e.status !== 403 && e.status !== 429) throw e;
                 // 403／429／503 多半是站方限流：之後每頁都放慢，這次也等久一點；站方有給 Retry-After 就照它
@@ -3571,23 +3628,39 @@
                 }
                 visited[url] = true;
                 var pageUrl = url;
-                var page;
-                try {
-                    page = await dlRetry(function() {
-                        return dlFetchHtml(pageUrl).then(function(html) {
-                            return dlParsePage(dlParseDoc(html), pageUrl).then(function(p) {
-                                if (p) return p;
-                                throw DL_CHALLENGE_RE.test(html.slice(0, 20000)) ? dlChallengeError() : new Error('頁面裡找不到正文');
+                var page = null;
+                while (!page) {
+                    try {
+                        page = await dlRetry(function() {
+                            return dlFetchHtml(pageUrl).then(function(html) {
+                                return dlParsePage(dlParseDoc(html), pageUrl).then(function(p) {
+                                    if (p) return p;
+                                    throw DL_CHALLENGE_RE.test(html.slice(0, 20000)) ? dlChallengeError() : new Error('頁面裡找不到正文');
+                                });
                             });
-                        });
-                    }, '抓取');
-                } catch (e) {
-                    // 抓頁失敗不直接丟出去：已抓的章節先上傳、記好續抓點，下次能從這裡接著抓
-                    job.error = e;
-                    break;
+                        }, '抓取');
+                    } catch (e) {
+                        // 人機驗證：讓瀏覽器自己跑一次驗證，過了就原地重抓這頁；
+                        // 之後節奏底線調慢，減少再被擋的次數（觸發多半是短時間內請求太密）
+                        if (e.challenge && !job.stop && (job.chl || 0) < DL_CHL_MAX) {
+                            job.chl = (job.chl || 0) + 1;
+                            job.slowFloor = Math.min(4, (job.slowFloor || 1) * 1.5);
+                            job.slow = Math.max(job.slow, job.slowFloor);
+                            dlStatus('站方要求人機驗證，正在自動通過…（第 ' + job.chl + ' 次，已存 ' + job.chapters + ' 章）');
+                            if (await dlPassChallenge(job, pageUrl)) {
+                                dlStatus('驗證通過，繼續下載…');
+                                await dlPace(job);
+                                continue;
+                            }
+                        }
+                        // 抓頁失敗不直接丟出去：已抓的章節先上傳、記好續抓點，下次能從這裡接著抓
+                        job.error = e;
+                        break;
+                    }
                 }
+                if (!page) break;
                 job.pages++;
-                job.slow = Math.max(1, job.slow * 0.9);
+                job.slow = Math.max(job.slowFloor || 1, job.slow * 0.9);
                 if (skipFirst || (skipKey && page.key === skipKey)) {
                     if (skipFirst) skipKey = page.key;
                     skipFirst = false; url = page.next; await dlPace(job); continue;
@@ -3615,7 +3688,7 @@
                 var e2 = job.error;
                 job.endState = e2 ? 'error' : 'stopped';
                 job.endMsg = !e2 ? '已停止。存了 ' + job.chapters + ' 章，可用' + again + '接著抓。'
-                    : e2.challenge ? '站方要求人機驗證，已暫停並保存 ' + job.chapters + ' 章。請重新整理這一頁、自己完成驗證，再按' + again + '。'
+                    : e2.challenge ? '站方要求人機驗證，自動通過與等你點選都沒成功，已暫停並保存 ' + job.chapters + ' 章。請重新整理這一頁、完成驗證，再按' + again + '。'
                     : '抓取失敗（' + (e2.message || e2) + '），已保存 ' + job.chapters + ' 章。稍後再按' + again + '。';
                 dlStatus(job.endMsg);
             } else if (ended) {
