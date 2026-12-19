@@ -143,6 +143,15 @@
         return Object.assign({ site: site.key, mode: 'styles' }, R.summary());
     }
 
+    // userscript 有沒有在跑。頁面還在載入時腳本會等 DOMContentLoaded 才啟動，
+    // 所以把 readyState 一併寫進說明，方便分辨「還沒載完」與「規則沒匹配」。
+    function addInjectedCheck(R) {
+        var injected = !!document.getElementById('Autopage_number');
+        R.add('userscript 已注入（頁碼元素存在）', injected,
+            injected ? '' : '找不到 #Autopage_number，可能頁面還沒載完（readyState=' + document.readyState + '）、規則沒匹配或腳本沒載入');
+        return injected;
+    }
+
     // ---- 翻頁測試 ----
     async function run(opts) {
         opts = opts || {};
@@ -152,10 +161,7 @@
         var R = results();
 
         // 前置：userscript 有沒有在跑。沒有的話後面全部會失敗，先講清楚。
-        var injected = !!document.getElementById('Autopage_number');
-        R.add('userscript 已注入（頁碼元素存在）', injected,
-            injected ? '' : '找不到 #Autopage_number，可能規則沒匹配或腳本沒載入');
-        if (!injected && !opts.force) {
+        if (!addInjectedCheck(R) && !opts.force) {
             return Object.assign({ site: site.key }, R.summary());
         }
 
@@ -224,6 +230,11 @@
         if (!site) return { error: '目前網域沒有對應的 e2e 設定' };
         var cfg = site.e2e;
         var R = results();
+
+        // 前置：腳本沒在跑時當然也「不會翻頁」，不先擋下來就會得到假通過。
+        if (!addInjectedCheck(R) && !opts.force) {
+            return Object.assign({ site: site.key, mode: 'stop' }, R.summary());
+        }
 
         var before = qsa(cfg.chapterBlock).length;
         var navBefore = qsa(cfg.navEl).length;
