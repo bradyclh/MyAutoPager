@@ -306,6 +306,15 @@ check('進度估計：站方寫明的總章數優先；實際超過估計就不�
     return out;
 });
 
+check('進度估計：網址多了追蹤參數仍對得上目錄，參數即章節號的不會誤配', () => {
+    const out = [];
+    const toc = { list: ['https://a.com/1/8_1.html', 'https://a.com/1/8_2.html', 'https://a.com/1/8_3.html'], total: 3 };
+    same(out, '帶 ?ck=', dl.dlEstimate(toc, 'https://a.com/1/8_2.html?ck=123'), 2);
+    same(out, '不帶參數', dl.dlEstimate(toc, 'https://a.com/1/8_1.html'), 3);
+    same(out, '參數即章節號', dl.dlEstimate({ list: ['https://b.com/read/1/?5'], total: 1 }, 'https://b.com/read/1/?6'), 0);
+    return out;
+});
+
 check('書本 id：電腦與手機網域前綴不同仍是同一本', () => {
     const out = [];
     same(out, '目錄網址', dl.dlBookId('https://www.twkan.com/book/112514/index.html', 'https://www.twkan.com/txt/112514/1'), 'twkan.com/book/112514/index.html');

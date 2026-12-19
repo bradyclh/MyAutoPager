@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MyAutoPager
-// @version      1.5.1
+// @version      1.5.2
 // @updateURL    https://raw.githubusercontent.com/bradyclh/MyAutoPager/main/MyAutoPager.user.js
 // @downloadURL  https://raw.githubusercontent.com/bradyclh/MyAutoPager/main/MyAutoPager.user.js
 // @author       clh (based on AutoPager by X.I.U)
@@ -3385,6 +3385,19 @@
         });
     }
 
+    // 讀目錄專用：有些站的目錄會轉址到別的網域（look.thisiscm.com/…/dir → www.novel543.com），
+    // 同源 fetch 跟著轉址就被 CORS 擋下，只丟出沒有細節的 TypeError，重試也不會好。改走 GM 跨網域請求。
+    // 章節頁不用這條退路：GM 請求的 cookie 與頁面不同，部分站會因此拿不到正文
+    function dlFetchToc(url) {
+        return dlFetchHtml(url).catch(function(e) {
+            if (!e || e.name !== 'TypeError') throw e;
+            return dlEnv.xhr({ method: 'GET', url: url, html: true }).then(function(r) {
+                if (r.status && (r.status < 200 || r.status >= 400)) throw dlHttpError(r.status, '', r.text);
+                return r.text;
+            });
+        });
+    }
+
     function dlParseDoc(html) {
         var d = (new DOMParser()).parseFromString(html, 'text/html');
         return d;
@@ -3476,8 +3489,10 @@
 
     // 讀目錄頁：網址形狀與本章相同的連結就是章節（依序號排序，用來估算總章數），
     // 第一章優先取「開始閱讀／第一章」連結，沒有就取序號最小的那個
-    async function dlTocInfo(tocUrl) {
-        var doc = dlParseDoc(await dlRetry(function() { return dlFetchHtml(tocUrl); }, '讀取目錄'));
+    // once：只試一次、失敗就丟出（估算章數用，不值得讓使用者等重試）
+    async function dlTocInfo(tocUrl, once) {
+        var load = function() { return dlFetchToc(tocUrl); };
+        var doc = dlParseDoc(await (once ? load() : dlRetry(load, '讀取目錄')));
         var shape = dlShape(location.href), host = location.hostname;
         var as = doc.querySelectorAll('a[href]'), seen = {}, list = [], first = '';
         for (var i = 0; i < as.length; i++) {
@@ -3495,10 +3510,17 @@
         return { first: first || list[0] || '', list: list, total: Math.max(list.length, declared) };
     }
 
+    // 本章在目錄清單中的位置。站方可能在網址後面加追蹤參數（look.thisiscm.com 的 ?ck=…），
+    // 完全相同的找不到時，去掉參數再比一次；目錄連結本身帶參數的站（參數就是章節號）不受影響
+    function dlTocIndex(list, url) {
+        var i = list.indexOf(url);
+        return i >= 0 ? i : list.indexOf(String(url).replace(/\?.*$/, ''));
+    }
+
     // 估計還有幾章：總章數減去本章在目錄清單中的位置；本章不在清單裡（目錄只列一部分）就不估
     function dlEstimate(toc, fromUrl) {
         if (!toc || !toc.list.length) return 0;
-        var i = toc.list.indexOf(fromUrl);
+        var i = dlTocIndex(toc.list, fromUrl);
         return i >= 0 ? toc.total - i : 0;
     }
 
@@ -3567,11 +3589,13 @@
             } else if (mode === 'front') {
                 if (!tocUrl) throw new Error('這頁找不到「目錄」連結，沒辦法補前面的章節；可到第一章按「從本章開始」');
                 dlStatus('從目錄找第一章…');
-                var tocAll = await dlTocInfo(tocUrl);
+                var tocAll;
+                try { tocAll = await dlTocInfo(tocUrl); }
+                catch (e) { throw new Error('讀不到目錄（' + (e.message || e) + '），沒辦法補前面的章節；可到第一章按「從本章開始」'); }
                 url = tocAll.first;
                 if (!url) throw new Error('目錄頁裡找不到章節連結，沒辦法補前面的章節；可到第一章按「從本章開始」');
                 // 要補的章數 ≈ 本章在目錄中的位置
-                job.est = Math.max(0, tocAll.list.indexOf(location.href));
+                job.est = Math.max(0, dlTocIndex(tocAll.list, location.href));
                 start = true; prevUrl = null;
             } else {
                 url = location.href;
@@ -3585,7 +3609,7 @@
             }
             // 估算總章數只是錦上添花：目錄讀不到就不顯示，不影響下載
             if (!job.est && tocUrl) {
-                try { job.est = dlEstimate(await dlTocInfo(tocUrl), url); } catch (e) {}
+                try { job.est = dlEstimate(await dlTocInfo(tocUrl, true), url); } catch (e) {}
             }
 
             if (job.est) dlReport(cfg, bp, job, 'running');
