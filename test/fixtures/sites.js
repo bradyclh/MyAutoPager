@@ -127,9 +127,12 @@ return [
         chapter: [
             ['www.novels.com.tw', '/novels/nof547827720147a5ed94d182d308ad865d4da6629d886fb178b8b21e343c30336/206331926.html'],
             ['www.novels.com.tw', '/novels/nof547827720147a5ed94d182d308ad865d4da6629d886fb178b8b21e343c30336/206331926_2.html'],
+            // 帶 ?aid= 進站：站方會把參數接到每個連結後面
+            ['www.novels.com.tw', '/novels/nob72a627745eb48265cdc861f08d0befa30bfd7e32149357e3708a6576c35e4e1/218211607.html?aid=1173210'],
         ],
         // 書頁（末章末頁的「沒有了」也指向這裡）
-        notChapter: [['www.novels.com.tw', '/novels/nof547827720147a5ed94d182d308ad865d4da6629d886fb178b8b21e343c30336/']],
+        notChapter: [['www.novels.com.tw', '/novels/nof547827720147a5ed94d182d308ad865d4da6629d886fb178b8b21e343c30336/'],
+            ['www.novels.com.tw', '/novels/nob72a627745eb48265cdc861f08d0befa30bfd7e32149357e3708a6576c35e4e1/?aid=1173210']],
         e2e: {
             // 從某章最後一頁起跑：同章各頁的 <title> 相同，起跑在章首會讓「文件標題已更新」誤報
             start: 'https://www.novels.com.tw/novels/nof547827720147a5ed94d182d308ad865d4da6629d886fb178b8b21e343c30336/206331926_3.html',

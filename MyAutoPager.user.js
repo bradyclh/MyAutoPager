@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MyAutoPager
-// @version      1.5.2
+// @version      1.5.3
 // @updateURL    https://raw.githubusercontent.com/bradyclh/MyAutoPager/main/MyAutoPager.user.js
 // @downloadURL  https://raw.githubusercontent.com/bradyclh/MyAutoPager/main/MyAutoPager.user.js
 // @author       clh (based on AutoPager by X.I.U)
@@ -901,7 +901,8 @@
                 cleanOpts: { keepText: '#article' },
                 pager: {
                     // 末章末頁的「沒有了」指回書頁（/ 結尾），[href$=".html"] 排除之 → nextL 落空即乾淨停止
-                    nextL: 'a#next_url[href$=".html"]',
+                    // 網址帶 ?aid=… 進站時，站方會把參數接到每個連結後面（…_2.html?aid=…），結尾不再是 .html，故另列一種
+                    nextL: 'a#next_url[href$=".html"], a#next_url[href*=".html?"]',
                     // .text_title 含 h1（「第N章 …（2 / 3）」）與書名作者資訊列，#article 是正文
                     pageE: '.section_style > .text_title, #article',
                     replaceE: '.read_nav',
